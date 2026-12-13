@@ -1,0 +1,10 @@
+# sekrety i dane prywatne - NIGDY do repozytorium
+.env
+garmin_tokenstore*.json
+*.log
+.sent_*
+state/
+venv/
+__pycache__/
+.DS_Store
+garmin_workouts_export.json

@@ -1,0 +1,66 @@
+name: coach
+
+on:
+  # Wersja pokazowa: bez harmonogramu i sekretów, tylko uruchomienie ręczne.
+  # Uruchomienie na żądanie: zakładka Actions -> coach -> "Run workflow", albo: gh workflow run coach.yml
+  workflow_dispatch:
+
+concurrency:
+  group: coach
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write   # tylko do sprzątania starych wpisów cache
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      GARMIN_TOKENS: ${{ secrets.GARMIN_TOKENS }}
+      STATE_SEED: ${{ secrets.STATE_SEED }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Przywróć stan (deklaracje, offset Telegrama, tokeny)
+        uses: actions/cache/restore@v4
+        with:
+          path: state
+          key: coach-state-${{ github.run_id }}
+          restore-keys: coach-state-
+
+      - name: Uzupełnij brakujące pliki z sekretów (pierwszy start / utracony cache)
+        run: python -m coach.ci_seed
+
+      - name: Odbierz wiadomości z Telegrama
+        run: python -m coach.bot --once
+
+      - name: Zadania cykliczne (Garmin, raporty, plany)
+        if: always()
+        run: python -m coach.jobs
+
+      - name: Zapisz stan
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: state
+          key: coach-state-${{ github.run_id }}
+
+      - name: Posprzątaj stare wpisy cache (zostaw 5 najnowszych)
+        if: always()
+        continue-on-error: true
+        run: |
+          gh cache list --key coach-state- --sort created_at --order desc --limit 100 --json id --jq '.[5:][].id' \
+            | xargs -r -n1 gh cache delete
